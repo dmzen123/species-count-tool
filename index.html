@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1769aa">
+<title>物種數量統計工具</title>
+<style>
+:root{font-family:"Microsoft JhengHei",system-ui,sans-serif;color:#243044;background:#f3f6fa}
+*{box-sizing:border-box}
+body{margin:0;padding:28px 16px}
+main{max-width:980px;margin:auto;background:#fff;border:1px solid #e2e8f0;border-radius:18px;padding:26px;box-shadow:0 12px 35px #1e293b12}
+h1{margin:0 0 6px;font-size:28px}.sub{color:#64748b;margin:0 0 22px}
+.panel{background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:18px;margin:16px 0}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:10px;padding:12px 17px;background:#1769aa;color:white;font-size:15px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}.secondary{background:#e8eef5;color:#243044}
+.note{font-size:13px;color:#64748b;line-height:1.7}.status{margin-top:12px;color:#475569;overflow-wrap:anywhere;white-space:pre-line;line-height:1.7}
+.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+.stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:15px}
+.stat span{display:block;color:#64748b;font-size:13px}.stat strong{display:block;font-size:25px;margin-top:5px;overflow-wrap:anywhere}
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:18px 0}
+.search{padding:11px 12px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;min-width:220px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 13px;border-bottom:1px solid #e2e8f0}
+th{background:#f8fafc;color:#475569}td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.table-wrap{overflow:auto;border:1px solid #e2e8f0;border-radius:12px}
+.empty{text-align:center;color:#64748b;padding:28px}
+footer{margin-top:22px;color:#64748b;font-size:12px;line-height:1.8}
+input[type=file]{display:none}
+@media(max-width:650px){body{padding:12px}main{padding:18px}.stats{grid-template-columns:repeat(2,1fr)}h1{font-size:23px}.toolbar{align-items:stretch}.search{width:100%;min-width:0}.toolbar button{width:100%}}
+</style>
+</head>
+<body>
+<main>
+  <h1>物種數量統計工具</h1>
+  <p class="sub">SPECIES COUNT STATISTICS · 在自己的裝置統計檔名中的物種與數量</p>
+
+  <section class="panel">
+    <strong>① 選擇照片資料</strong>
+    <p class="note">建議使用「選擇整個資料夾」，系統會連同子資料夾一起掃描。也可以改用「選擇多個檔案」。所有統計都在自己的瀏覽器中執行，照片不會上傳到網站。</p>
+    <div class="actions">
+      <button id="folderBtn" type="button">📁 選擇整個資料夾</button>
+      <button id="filesBtn" type="button" class="secondary">🖼 選擇多個檔案</button>
+    </div>
+    <input id="folderInput" type="file" webkitdirectory directory multiple>
+    <input id="filesInput" type="file" multiple>
+    <div id="status" class="status" aria-live="polite">尚未選擇檔案。</div>
+    <div class="actions"><button id="runBtn" type="button" disabled>開始統計</button></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="stats">
+      <div class="stat"><span>掃描檔案</span><strong id="scanned">0</strong></div>
+      <div class="stat"><span>有辨識到數量</span><strong id="matched">0</strong></div>
+      <div class="stat"><span>未辨識到數量</span><strong id="unmatched">0</strong></div>
+      <div class="stat"><span>物種種類</span><strong id="speciesCount">0</strong></div>
+    </div>
+    <div class="stat" style="margin-bottom:18px"><span>個體總數</span><strong id="individuals">0 隻</strong></div>
+    <div class="panel" style="line-height:1.9">
+      <div><strong>開始照片拍攝時間：</strong><span id="startPhotoTime">尚未取得</span></div>
+      <div><strong>結束照片拍攝時間：</strong><span id="endPhotoTime">尚未取得</span></div>
+    </div>
+    <div class="toolbar">
+      <strong>② 統計結果</strong>
+      <input id="filter" class="search" type="search" placeholder="搜尋物種名稱">
+      <button id="saveBtn" type="button">⬇ 下載統計結果 TXT</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>物種名稱</th><th>總數量</th></tr></thead>
+        <tbody id="tableBody"><tr><td colspan="2" class="empty">尚無統計結果</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    辨識規則：相機編號後可直接接物種名稱；物種名稱與數量可使用底線、空格、連字號 -、星號 * 分隔，也可不加分隔符號。<br>
+    相機檔名前綴 IMG、DSCF、DSC、DCIM（可帶底線、連字號、星號、空格及數字）會自動略過。<br>
+    檔名含「開始」及「結束」的檔案會嘗試讀取 EXIF 原始拍攝時間，且不列入物種數量。<br>
+    使用方式：電腦建議最新版 Chrome 或 Edge；手機可選取多個檔案。資料只在目前裝置處理，不會上傳。
+  </footer>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  let chosenFiles = [];
+  let totals = new Map();
+  let scanned = 0, matched = 0, unmatched = 0;
+  let totalIndividuals = 0n;
+  let startPhotoInfo = null, endPhotoInfo = null;
+  let sourceLabel = "";
+
+  const prefixPattern = /^(?:IMG|DSCF|DSC|DCIM)[_-]?\d*[_\-*\s]*/i;
+  const pairPattern = /(?<species>[\p{L}\p{M}]+)[_\-\s*]*(?<count>\d+)(?=$|[_\-\s*])/gu;
+
+  $("folderBtn").addEventListener("click", () => $("folderInput").click());
+  $("filesBtn").addEventListener("click", () => $("filesInput").click());
+
+  function acceptFiles(fileList, isFolder) {
+    chosenFiles = Array.from(fileList || []).map(file => ({
+      file,
+      name: file.name,
+      path: file.webkitRelativePath || file.name
+    })).filter(item => item.name !== "物種數量統計.txt");
+
+    sourceLabel = isFolder && chosenFiles.length
+      ? (chosenFiles[0].path.split("/")[0] || "選取的資料夾")
+      : "選取的檔案";
+    $("status").textContent = chosenFiles.length
+      ? `已選取 ${chosenFiles.length.toLocaleString("zh-TW")} 個檔案。${isFolder ? "（包含所選資料夾中的子資料夾）" : ""}`
+      : "沒有選取可統計的檔案。";
+    $("runBtn").disabled = chosenFiles.length === 0;
+    $("results").hidden = true;
+  }
+
+  $("folderInput").addEventListener("change", e => acceptFiles(e.target.files, true));
+  $("filesInput").addEventListener("change", e => acceptFiles(e.target.files, false));
+
+  function readAscii(view, start, count) {
+    let s = "";
+    for (let i = 0; i < count && start + i < view.byteLength; i++) {
+      const c = view.getUint8(start + i);
+      if (c === 0) break;
+      s += String.fromCharCode(c);
+    }
+    return s.trim();
+  }
+
+  function parseTiffDate(view, base) {
+    try {
+      if (base + 8 > view.byteLength) return null;
+      const byteOrder = readAscii(view, base, 2);
+      const little = byteOrder === "II";
+      if (!little && byteOrder !== "MM") return null;
+      if (view.getUint16(base + 2, little) !== 42) return null;
+      const get16 = p => view.getUint16(p, little);
+      const get32 = p => view.getUint32(p, little);
+
+      function findTag(ifdOffset, wantedTag) {
+        const ifd = base + ifdOffset;
+        if (ifd < base || ifd + 2 > view.byteLength) return null;
+        const count = get16(ifd);
+        for (let i = 0; i < count; i++) {
+          const entry = ifd + 2 + i * 12;
+          if (entry + 12 > view.byteLength) break;
+          if (get16(entry) !== wantedTag) continue;
+          const type = get16(entry + 2), n = get32(entry + 4);
+          if (type !== 2 || n < 1) return null;
+          const valuePos = n <= 4 ? entry + 8 : base + get32(entry + 8);
+          if (valuePos < base || valuePos + Math.min(n, 32) > view.byteLength) return null;
+          return readAscii(view, valuePos, Math.min(n, 32));
+        }
+        return null;
+      }
+
+      const ifd0Offset = get32(base + 4);
+      const dateFallback = findTag(ifd0Offset, 0x0132);
+      const ifd0 = base + ifd0Offset;
+      let exifOffset = null;
+      if (ifd0 >= base && ifd0 + 2 <= view.byteLength) {
+        const count = get16(ifd0);
+        for (let i = 0; i < count; i++) {
+          const entry = ifd0 + 2 + i * 12;
+          if (entry + 12 > view.byteLength) break;
+          if (get16(entry) === 0x8769) {
+            exifOffset = get32(entry + 8);
+            break;
+          }
+        }
+      }
+      const original = exifOffset == null ? null : findTag(exifOffset, 0x9003);
+      return original || dateFallback || null;
+    } catch { return null; }
+  }
+
+  function extractExifDate(buffer, fileName) {
+    const view = new DataView(buffer);
+    const lower = fileName.toLowerCase();
+
+    if (lower.endsWith(".tif") || lower.endsWith(".tiff")) return parseTiffDate(view, 0);
+
+    if (view.byteLength >= 4 && view.getUint16(0, false) === 0xFFD8) {
+      let p = 2;
+      while (p + 4 <= view.byteLength) {
+        if (view.getUint8(p) !== 0xFF) break;
+        const marker = view.getUint8(p + 1);
+        if (marker === 0xDA || marker === 0xD9) break;
+        const size = view.getUint16(p + 2, false);
+        if (size < 2 || p + 2 + size > view.byteLength) break;
+        if (marker === 0xE1 && size >= 8 &&
+            view.getUint8(p + 4) === 0x45 && view.getUint8(p + 5) === 0x78 &&
+            view.getUint8(p + 6) === 0x69 && view.getUint8(p + 7) === 0x66 &&
+            view.getUint8(p + 8) === 0 && view.getUint8(p + 9) === 0) {
+          return parseTiffDate(view, p + 10);
+        }
+        p += 2 + size;
+      }
+    }
+
+    if (view.byteLength >= 8 && view.getUint32(0, false) === 0x89504E47) {
+      let p = 8;
+      while (p + 12 <= view.byteLength) {
+        const length = view.getUint32(p, false);
+        const type = readAscii(view, p + 4, 4);
+        if (p + 12 + length > view.byteLength) break;
+        if (type === "eXIf") return parseTiffDate(view, p + 8);
+        p += 12 + length;
+      }
+    }
+    return null;
+  }
+
+  function formatExifDate(raw) {
+    if (!raw) return "無拍攝時間資訊";
+    const m = raw.match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/);
+    return m ? `${m[1]}/${m[2]}/${m[3]} ${m[4]}:${m[5]}:${m[6]}` : "無法辨識 EXIF 時間格式";
+  }
+
+  async function getMarkerPhotoInfo(item) {
+    try {
+      const buffer = await item.file.arrayBuffer();
+      return {name:item.name, time:formatExifDate(extractExifDate(buffer, item.name))};
+    } catch {
+      return {name:item.name, time:"無法讀取照片 EXIF 資訊"};
+    }
+  }
+
+  async function runStatistics() {
+    totals = new Map();
+    scanned = chosenFiles.length;
+    matched = 0;
+    unmatched = 0;
+    totalIndividuals = 0n;
+    startPhotoInfo = null;
+    endPhotoInfo = null;
+    $("runBtn").disabled = true;
+    $("status").textContent = "正在讀取開始／結束檔案的 EXIF 時間並統計，請稍候……";
+
+    try {
+      for (let i = 0; i < chosenFiles.length; i++) {
+        const item = chosenFiles[i];
+        const baseName = item.name.replace(/\.[^.]*$/, "");
+        const body = baseName.replace(prefixPattern, "");
+
+        if (body.includes("開始")) {
+          if (!startPhotoInfo) startPhotoInfo = await getMarkerPhotoInfo(item);
+          continue;
+        }
+        if (body.includes("結束")) {
+          if (!endPhotoInfo) endPhotoInfo = await getMarkerPhotoInfo(item);
+          continue;
+        }
+
+        pairPattern.lastIndex = 0;
+        let fileHadCount = false;
+        for (const m of body.matchAll(pairPattern)) {
+          const species = m.groups.species.trim();
+          let count;
+          try { count = BigInt(m.groups.count); } catch { continue; }
+          if (count > 0n && species.length > 0) {
+            totals.set(species, (totals.get(species) || 0n) + count);
+            totalIndividuals += count;
+            fileHadCount = true;
+          }
+        }
+        if (fileHadCount) matched++; else unmatched++;
+
+        if ((i + 1) % 200 === 0) {
+          $("status").textContent = `統計中：${(i + 1).toLocaleString("zh-TW")} / ${scanned.toLocaleString("zh-TW")} 個檔案……`;
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+      }
+
+      $("scanned").textContent = scanned.toLocaleString("zh-TW");
+      $("matched").textContent = matched.toLocaleString("zh-TW");
+      $("unmatched").textContent = unmatched.toLocaleString("zh-TW");
+      $("speciesCount").textContent = totals.size.toLocaleString("zh-TW");
+      $("individuals").textContent = `${totalIndividuals.toLocaleString("zh-TW")} 隻`;
+      $("startPhotoTime").textContent = startPhotoInfo
+        ? `${startPhotoInfo.time}（${startPhotoInfo.name}）` : "找不到檔名含「開始」的檔案";
+      $("endPhotoTime").textContent = endPhotoInfo
+        ? `${endPhotoInfo.time}（${endPhotoInfo.name}）` : "找不到檔名含「結束」的檔案";
+      $("results").hidden = false;
+      renderTable();
+      $("status").textContent = `統計完成：已掃描 ${scanned.toLocaleString("zh-TW")} 個檔案。`;
+    } catch (error) {
+      $("status").textContent = "統計時發生錯誤：" + error.message;
+    } finally {
+      $("runBtn").disabled = chosenFiles.length === 0;
+    }
+  }
+
+  function renderTable() {
+    const query = $("filter").value.trim().toLocaleLowerCase();
+    const rows = [...totals.entries()].sort((a,b) => a[0].localeCompare(b[0], "zh-Hant"));
+    const shown = rows.filter(([name]) => name.toLocaleLowerCase().includes(query));
+    const tbody = $("tableBody");
+    tbody.replaceChildren();
+
+    if (!shown.length) {
+      const tr = document.createElement("tr"), td = document.createElement("td");
+      td.colSpan = 2;
+      td.className = "empty";
+      td.textContent = rows.length ? "沒有符合搜尋條件的物種。" : "沒有找到符合格式的物種與數量。";
+      tr.append(td);
+      tbody.append(tr);
+      return;
+    }
+    for (const [name, count] of shown) {
+      const tr = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      const countCell = document.createElement("td");
+      nameCell.textContent = name;
+      countCell.textContent = count.toLocaleString("zh-TW");
+      tr.append(nameCell, countCell);
+      tbody.append(tr);
+    }
+  }
+
+  function makeReport() {
+    const lines = [
+      "========================================",
+      "             物種數量統計結果",
+      "========================================",
+      "",
+      `統計來源：${sourceLabel || "選取的檔案"}`,
+      `掃描檔案數：${scanned}`,
+      `有辨識到數量的檔案：${matched}`,
+      `未辨識到數量的檔案：${unmatched}`,
+      "",
+      `開始照片拍攝時間：${startPhotoInfo ? startPhotoInfo.time : "找不到檔名含「開始」的檔案"}`,
+      `開始照片檔名：${startPhotoInfo ? startPhotoInfo.name : "—"}`,
+      `結束照片拍攝時間：${endPhotoInfo ? endPhotoInfo.time : "找不到檔名含「結束」的檔案"}`,
+      `結束照片檔名：${endPhotoInfo ? endPhotoInfo.name : "—"}`,
+      "",
+      "----------------------------------------",
+      "物種名稱\t總數量",
+      "----------------------------------------"
+    ];
+    const rows = [...totals.entries()].sort((a,b) => a[0].localeCompare(b[0], "zh-Hant"));
+    if (rows.length) {
+      for (const [name,count] of rows) lines.push(`${name}\t${count}`);
+    } else {
+      lines.push("沒有找到符合格式的物種與數量。");
+    }
+    lines.push(
+      "----------------------------------------",
+      `物種種類：${totals.size} 種`,
+      `個體總數：${totalIndividuals} 隻`,
+      "----------------------------------------",
+      "",
+      "辨識規則：相機編號後可直接接物種名稱；物種名稱與數量可使用底線、空格、連字號 -、星號 * 分隔，也可不加分隔符號。",
+      "注意：檔名含「開始」或「結束」的檔案只用來讀取 EXIF 拍攝時間，不列入物種數量統計。",
+      "開始與結束時間優先讀取 EXIF 的 DateTimeOriginal；若沒有該資訊，會顯示無拍攝時間資訊。相機編號前綴 IMG、DSCF、DSC、DCIM 會自動略過。"
+    );
+    return "\uFEFF" + lines.join("\r\n");
+  }
+
+  function saveReport() {
+    const blob = new Blob([makeReport()], {type:"text/plain;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "物種數量統計.txt";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $("status").textContent = "統計報告已開始下載：物種數量統計.txt";
+  }
+
+  $("runBtn").addEventListener("click", runStatistics);
+  $("filter").addEventListener("input", renderTable);
+  $("saveBtn").addEventListener("click", saveReport);
+})();
+</script>
+</body>
+</html>
