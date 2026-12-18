@@ -37,9 +37,9 @@ input[type=file]{display:none}
 
   <section class="panel">
     <strong>① 選擇照片資料</strong>
-    <p class="note">建議使用「選擇整個資料夾」，系統會連同子資料夾一起掃描。也可以改用「選擇多個檔案」。所有統計都在自己的瀏覽器中執行，照片不會上傳到網站。</p>
+    <p class="note">建議使用「選擇照片資料夾」，統計後可將 TXT 直接存回同一個資料夾（Chrome／Edge 電腦版支援）。也可以改用「選擇多個檔案」，但這種方式只能一般下載。所有統計都在自己的瀏覽器中執行，照片不會上傳到網站。</p>
     <div class="actions">
-      <button id="folderBtn" type="button">📁 選擇整個資料夾</button>
+      <button id="folderBtn" type="button">📁 選擇照片資料夾（可直接儲存 TXT）</button>
       <button id="filesBtn" type="button" class="secondary">🖼 選擇多個檔案</button>
     </div>
     <input id="folderInput" type="file" webkitdirectory directory multiple>
@@ -63,7 +63,7 @@ input[type=file]{display:none}
     <div class="toolbar">
       <strong>② 統計結果</strong>
       <input id="filter" class="search" type="search" placeholder="搜尋物種名稱">
-      <button id="saveBtn" type="button">⬇ 下載統計結果 TXT</button>
+      <button id="saveBtn" type="button">⬇ 儲存統計結果 TXT</button>
     </div>
     <div class="table-wrap">
       <table>
@@ -77,7 +77,7 @@ input[type=file]{display:none}
     辨識規則：相機編號後可直接接物種名稱；物種名稱與數量可使用底線、空格、連字號 -、星號 * 分隔，也可不加分隔符號。<br>
     相機檔名前綴 IMG、DSCF、DSC、DCIM（可帶底線、連字號、星號、空格及數字）會自動略過。<br>
     檔名含「開始」及「結束」的檔案會嘗試讀取 EXIF 原始拍攝時間，且不列入物種數量。<br>
-    使用方式：電腦建議最新版 Chrome 或 Edge；手機可選取多個檔案。資料只在目前裝置處理，不會上傳。
+    使用方式：電腦建議最新版 Chrome 或 Edge；透過「選擇照片資料夾」可直接將 TXT 存回該資料夾。其他瀏覽器或選取多個檔案時，會使用一般下載。資料只在目前裝置處理，不會上傳。
   </footer>
 </main>
 
@@ -86,6 +86,7 @@ input[type=file]{display:none}
   "use strict";
   const $ = id => document.getElementById(id);
   let chosenFiles = [];
+  let selectedDirectoryHandle = null;
   let totals = new Map();
   let scanned = 0, matched = 0, unmatched = 0;
   let totalIndividuals = 0n;
@@ -95,10 +96,50 @@ input[type=file]{display:none}
   const prefixPattern = /^(?:IMG|DSCF|DSC|DCIM)[_-]?\d*[_\-*\s]*/i;
   const pairPattern = /(?<species>[\p{L}\p{M}]+)[_\-\s*]*(?<count>\d+)(?=$|[_\-\s*])/gu;
 
-  $("folderBtn").addEventListener("click", () => $("folderInput").click());
-  $("filesBtn").addEventListener("click", () => $("filesInput").click());
+  $("folderBtn").addEventListener("click", async () => {
+    if (window.showDirectoryPicker) {
+      try {
+        const handle = await window.showDirectoryPicker({mode:"readwrite"});
+        selectedDirectoryHandle = handle;
+        const found = [];
+        const allowed = new Set([".jpg", ".jpeg", ".png", ".tif", ".tiff"]);
+        async function walk(directory, relativePath = "") {
+          for await (const entry of directory.values()) {
+            const path = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+            if (entry.kind === "directory") {
+              await walk(entry, path);
+            } else if (entry.kind === "file") {
+              const ext = entry.name.includes(".") ? entry.name.slice(entry.name.lastIndexOf(".")).toLowerCase() : "";
+              if (allowed.has(ext) && entry.name !== "物種數量統計.txt") {
+                const file = await entry.getFile();
+                found.push({file, name:entry.name, path});
+              }
+            }
+          }
+        }
+        await walk(handle);
+        chosenFiles = found;
+        sourceLabel = handle.name;
+        $("status").textContent = chosenFiles.length
+          ? `已選取資料夾「${handle.name}」，找到 ${chosenFiles.length.toLocaleString("zh-TW")} 個照片檔案（包含子資料夾）。統計報告可直接存回此資料夾。`
+          : `資料夾「${handle.name}」內沒有找到支援的照片檔案。`;
+        $("runBtn").disabled = chosenFiles.length === 0;
+        $("results").hidden = true;
+      } catch (error) {
+        if (error.name !== "AbortError") $("status").textContent = "讀取資料夾失敗：" + error.message;
+      }
+    } else {
+      selectedDirectoryHandle = null;
+      $("folderInput").click();
+    }
+  });
+  $("filesBtn").addEventListener("click", () => {
+    selectedDirectoryHandle = null;
+    $("filesInput").click();
+  });
 
   function acceptFiles(fileList, isFolder) {
+    selectedDirectoryHandle = null;
     chosenFiles = Array.from(fileList || []).map(file => ({
       file,
       name: file.name,
@@ -358,8 +399,25 @@ input[type=file]{display:none}
     return "\uFEFF" + lines.join("\r\n");
   }
 
-  function saveReport() {
+  async function saveReport() {
     const blob = new Blob([makeReport()], {type:"text/plain;charset=utf-8"});
+    if (selectedDirectoryHandle) {
+      try {
+        let permission = await selectedDirectoryHandle.queryPermission({mode:"readwrite"});
+        if (permission !== "granted") {
+          permission = await selectedDirectoryHandle.requestPermission({mode:"readwrite"});
+        }
+        if (permission !== "granted") throw new Error("未取得資料夾寫入權限");
+        const fileHandle = await selectedDirectoryHandle.getFileHandle("物種數量統計.txt", {create:true});
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        $("status").textContent = `已成功將「物種數量統計.txt」儲存到照片資料夾「${selectedDirectoryHandle.name}」。`;
+        return;
+      } catch (error) {
+        $("status").textContent = "無法直接寫入照片資料夾，改用一般下載。原因：" + error.message;
+      }
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -368,7 +426,7 @@ input[type=file]{display:none}
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    $("status").textContent = "統計報告已開始下載：物種數量統計.txt";
+    if (!selectedDirectoryHandle) $("status").textContent = "統計報告已開始下載：物種數量統計.txt";
   }
 
   $("runBtn").addEventListener("click", runStatistics);
